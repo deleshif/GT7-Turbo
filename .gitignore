@@ -1,0 +1,13 @@
+# Local device data: these files can contain serial numbers and app usage.
+backups/
+full-backups/
+reports/
+
+# Per-machine ADB configuration.
+GT7-Turbo.local.json
+platform-tools/
+
+# Local logs and OS metadata.
+*.log
+Thumbs.db
+.DS_Store
