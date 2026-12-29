@@ -12,15 +12,15 @@
 com.oplus.statistics.rom|safe|safe|Telemetry|ROM 统计|上传使用统计
 com.oplus.logtrial|safe|safe|Telemetry|日志试验|诊断日志上传
 com.oplus.onetrace|safe|safe|Telemetry|OneTrace|性能追踪采集
-com.oplus.olc|safe|safe|Telemetry|日志采集|后台日志与崩溃采集
+com.oplus.olc|safe|blocked|Telemetry|日志采集|后台日志与崩溃采集，ColorOS 17 拒绝停用
 com.oplus.crashbox|safe|safe|Telemetry|崩溃上报|崩溃报告上传
 com.debug.loggerui|safe|safe|Telemetry|日志界面|调试日志工具
-com.opos.ads|safe|safe|Ads|广告服务|系统广告 SDK
+com.opos.ads|safe|blocked|Ads|广告服务|系统广告 SDK，ColorOS 17 拒绝停用
 com.oplus.upgradeguide|safe|safe|Guide|升级引导|升级后的引导页
-com.coloros.operationManual|safe|safe|Guide|使用说明|内置说明书
-com.heytap.pictorial|safe|safe|LockScreen|锁屏杂志|轮播锁屏壁纸
-com.nearme.instant.platform|safe|safe|QuickApps|快应用平台|快应用与推广入口
-com.nearme.instant.card|safe|safe|QuickApps|快应用卡片|快应用推广卡片
+com.coloros.operationManual|safe|blocked|Guide|使用说明|内置说明书，停用状态会被系统改写
+com.heytap.pictorial|safe|blocked|LockScreen|锁屏杂志|轮播锁屏壁纸，只能挂起且状态不稳定
+com.nearme.instant.platform|safe|blocked|QuickApps|快应用平台|快应用与推广入口，ColorOS 17 拒绝停用
+com.nearme.instant.card|safe|blocked|QuickApps|快应用卡片|快应用推广卡片，ColorOS 17 拒绝停用
 com.oppo.instant.local.service|safe|safe|QuickApps|快应用服务|快应用本地服务
 com.android.egg|safe|safe|System|系统彩蛋|版本彩蛋页面
 com.android.bookmarkprovider|safe|safe|System|书签提供者|未使用的书签接口

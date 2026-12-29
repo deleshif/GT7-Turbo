@@ -4,7 +4,7 @@ param(
     [ValidateSet('Menu', 'Validate', 'Status', 'Apply', 'Undo', 'Restore', 'Freeze', 'Unfreeze', 'BgRestrict', 'BgRelease', 'AppLog', 'Health')]
     [string]$Mode,
 
-    [ValidateSet('Safe', 'Optional', 'All')]
+    [ValidateSet('Safe', 'Optional', 'Blocked', 'All')]
     [string]$Profile = 'Safe',
 
     [string]$Package,
@@ -204,8 +204,8 @@ function Get-ComponentPackageName {
 function Get-DynamicProtectedPackages {
     $result = @()
 
-    $home = Invoke-AdbCapture -AdbArguments @('shell', 'cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.HOME')
-    $launcher = Get-ComponentPackageName -Text $home.Text
+    $homeResolution = Invoke-AdbCapture -AdbArguments @('shell', 'cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.HOME')
+    $launcher = Get-ComponentPackageName -Text $homeResolution.Text
     if ($launcher) { $result += $launcher }
 
     $ime = Get-AdbText -AdbArguments @('shell', 'settings', 'get', 'secure', 'default_input_method')
@@ -258,7 +258,26 @@ function Get-PackageStates {
     if ($wanted.Count -eq 0) { return $states }
 
     $text = Get-AdbText -AdbArguments @('shell', 'dumpsys', 'package')
-    $blocks = [regex]::Matches($text, '(?m)^\s*Package \[(?<name>[^\]]+)\]:(?<body>[\s\S]*?)(?=^\s*Package \[|\z)')
+    $blocks = [regex]::Matches($text, '(?m)^\s*Package \[(?<name>[^\]]+)\]\s*(?:\([0-9a-fA-F]+\))?:(?<body>[\s\S]*?)(?=^\s*Package \[|\z)')
+
+    # 全量 dumpsys 输出过大时会被截断（Broken pipe），未解析到的包逐个补查
+    $parsed = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($block in $blocks) { [void]$parsed.Add($block.Groups['name'].Value) }
+    foreach ($name in $wanted) {
+        if ($parsed.Contains($name)) { continue }
+        $single = Get-AdbText -AdbArguments @('shell', 'dumpsys', 'package', $name)
+        $stateLine = [regex]::Match($single, '(?m)^\s*User 0:(?<line>[^\r\n]*)')
+        if (-not $stateLine.Success) { continue }
+        $enabled = -1
+        $enabledMatch = [regex]::Match($stateLine.Groups['line'].Value, 'enabled=(\d+)')
+        if ($enabledMatch.Success) { $enabled = [int]$enabledMatch.Groups[1].Value }
+        $suspended = $single -match 'suspended=true'
+        $states[$name] = [PSCustomObject]@{
+            Package   = $name
+            Enabled   = $enabled
+            Suspended = $suspended
+        }
+    }
     foreach ($block in $blocks) {
         $name = $block.Groups['name'].Value
         if (-not $wanted.Contains($name)) { continue }
@@ -267,13 +286,15 @@ function Get-PackageStates {
         $enabled = -1
         $suspended = $false
 
-        $userLine = [regex]::Match($body, '(?m)^\s*User 0:(?<line>[^\r\n]*)')
-        if ($userLine.Success) {
-            $line = $userLine.Groups['line'].Value
-            $enabledMatch = [regex]::Match($line, 'enabled=(\d+)')
+        $lines = @([regex]::Matches($body, '(?m)^\s*User 0:(?<line>[^\r\n]*)') | ForEach-Object { $_.Groups['line'].Value })
+        if ($lines.Count -gt 0) {
+            # ColorOS 会输出多行 "User 0:"，只有带真实 ceDataInode 的那行反映实际状态
+            $primary = @($lines | Where-Object { $_ -match 'ceDataInode=(?!0(\s|$))\d+' }) | Select-Object -First 1
+            if (-not $primary) { $primary = $lines[0] }
+            $enabledMatch = [regex]::Match($primary, 'enabled=(\d+)')
             if ($enabledMatch.Success) { $enabled = [int]$enabledMatch.Groups[1].Value }
-            $suspendedMatch = [regex]::Match($line, 'suspended=(true|false)')
-            if ($suspendedMatch.Success) { $suspended = $suspendedMatch.Groups[1].Value -eq 'true' }
+            # 任一行标记为挂起都视为挂起，避免漏判
+            $suspended = @($lines | Where-Object { $_ -match 'suspended=true' }).Count -gt 0
         }
 
         $states[$name] = [PSCustomObject]@{
@@ -311,7 +332,11 @@ function Get-AppOpMode {
     if ($match.Success) {
         return $match.Groups[1].Value
     }
-    return 'unknown'
+    # 该操作从未显式设置过时，appops 只输出 "No operations. / Default mode: allow"
+    if ($result.Text -match 'Default mode:\s*(\w+)') {
+        return 'default'
+    }
+    return 'default'
 }
 
 function Set-AppOpMode {
@@ -320,6 +345,10 @@ function Set-AppOpMode {
         [string]$Operation,
         [string]$ModeValue
     )
+
+    if ([string]::IsNullOrWhiteSpace($ModeValue) -or $ModeValue -eq 'unknown') {
+        $ModeValue = 'default'
+    }
 
     $result = Invoke-AdbCapture -AdbArguments @('shell', 'cmd', 'appops', 'set', $PackageName, $Operation, $ModeValue)
     if ($result.ExitCode -ne 0) {
@@ -538,6 +567,7 @@ function Run-Validate {
     $seen = @{}
     $safeCount = 0
     $optionalCount = 0
+    $blockedCount = 0
     foreach ($entry in $catalog) {
         if ($entry.Package -notmatch '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$') {
             $issues += "Invalid package name: '$($entry.Package)'"
@@ -549,6 +579,8 @@ function Run-Validate {
             $safeCount++
         } elseif ($entry.Profile -eq 'optional') {
             $optionalCount++
+        } elseif ($entry.Profile -eq 'blocked') {
+            $blockedCount++
         } else {
             $issues += "Unknown profile '$($entry.Profile)' for $($entry.Package)"
         }
@@ -569,7 +601,7 @@ function Run-Validate {
     Write-Host ''
     Write-Host "Catalog:    $($script:CatalogFile)"
     Write-Host "Protected:  $($script:ProtectedFile)"
-    Write-Host "Entries:    $($catalog.Count)  (safe $safeCount / optional $optionalCount)"
+    Write-Host "Entries:    $($catalog.Count)  (safe $safeCount / optional $optionalCount / blocked $blockedCount)"
     Write-Host "Protection patterns: $($regexes.Count)"
     Write-Host ''
 
@@ -627,9 +659,17 @@ function Run-Status {
 function Run-Apply {
     $device = Assert-TargetDevice
     $catalog = Get-Catalog
-    $targets = @($catalog | Where-Object { $Profile -eq 'All' -or $_.Profile -ieq $Profile })
-    if ($targets.Count -eq 0) {
-        throw "No catalog entries for profile '$Profile'."
+    if (-not [string]::IsNullOrWhiteSpace($Package)) {
+        $wantedPackage = $Package.Trim()
+        $targets = @($catalog | Where-Object { $_.Package -ieq $wantedPackage })
+        if ($targets.Count -eq 0) {
+            throw "Package '$wantedPackage' is not in the catalog."
+        }
+    } else {
+        $targets = @($catalog | Where-Object { $Profile -eq 'All' -or $_.Profile -ieq $Profile })
+        if ($targets.Count -eq 0) {
+            throw "No catalog entries for profile '$Profile'."
+        }
     }
 
     $installed = Get-InstalledSet
@@ -730,13 +770,19 @@ function Run-Apply {
 
     $after = Get-PackageStates -PackageNames @($records | ForEach-Object { $_.Package })
     $verified = @()
+    $unverified = @()
     foreach ($record in $records) {
         $state = $after[$record.Package]
-        if ($null -eq $state) { continue }
+        if ($null -eq $state) {
+            # 读回失败也必须保留记录，否则 Undo 无法回滚这个包
+            $unverified += $record
+            continue
+        }
         if ($state.Enabled -eq 3 -or $state.Suspended) {
             $verified += $record
         } else {
             $failed += [PSCustomObject]@{ Package = $record.Package; Reason = 'State read back as still enabled.' }
+            $unverified += $record
         }
     }
 
@@ -748,7 +794,7 @@ function Run-Apply {
         Profile    = $Profile
         TrialUntil = $trialUntil
         Snapshot   = $snapshotPath
-        Entries    = $verified
+        Entries    = $records
     }
     $state.Device = $device
     $state.Batches = @($state.Batches) + $batch
@@ -756,6 +802,10 @@ function Run-Apply {
 
     Write-Host ''
     Write-Host "Applied and verified: $($verified.Count)"
+    if ($unverified.Count -gt 0) {
+        Write-Host "Recorded but not verified: $($unverified.Count)"
+        Write-Table -Rows ($unverified | Select-Object -ExpandProperty Package | ForEach-Object { [PSCustomObject]@{ Package = $_ } })
+    }
     if ($failed.Count -gt 0) {
         Write-Host "Failed: $($failed.Count)"
         Write-Table -Rows $failed
@@ -799,6 +849,14 @@ function Run-Undo {
     $failures = @($results | Where-Object { $_.Error })
     Write-Host ''
     Write-Host "Restored: $($results.Count - $failures.Count)   Failed: $($failures.Count)"
+
+    # 部分厂商包会被系统立即重新禁用，恢复后必须回读确认真实状态
+    $post = Get-PackageStates -PackageNames @($results | ForEach-Object { $_.Package })
+    $still = @($post.Values | Where-Object { $_.Suspended -or $_.Enabled -eq 2 -or $_.Enabled -eq 3 -or $_.Enabled -eq 4 })
+    if ($still.Count -gt 0) {
+        Write-Host "Still restricted after undo: $($still.Count)"
+        Write-Table -Rows ($still | ForEach-Object { [PSCustomObject]@{ Package = $_.Package; State = (Get-StateDescription -State $_) } })
+    }
 }
 
 function Run-Restore {
@@ -916,6 +974,9 @@ function Run-BgRelease {
     $target = 'default'
     if ($recorded.Count -gt 0) {
         $target = [string]$recorded[0].Original
+    }
+    if ([string]::IsNullOrWhiteSpace($target) -or $target -eq 'unknown') {
+        $target = 'default'
     }
 
     Set-AppOpMode -PackageName $packageName -Operation 'RUN_ANY_IN_BACKGROUND' -ModeValue $target
