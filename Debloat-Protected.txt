@@ -1,0 +1,108 @@
+# Packages that GT7-Debloat will never disable, freeze or restrict.
+# Matching is case-insensitive and supports three forms:
+#   exact name          com.oplus.athena
+#   prefix              com.android.providers.*
+#   contains            *overlay*
+# The current launcher, keyboard and dialer are also protected at runtime.
+
+# ---- Android core ----
+android
+com.android.systemui
+com.android.settings
+com.android.phone
+com.android.server.telecom
+com.android.shell
+com.android.permissioncontroller
+com.google.android.permissioncontroller
+com.android.packageinstaller
+com.google.android.packageinstaller
+com.android.providers.*
+com.android.inputdevices
+com.android.keychain
+com.android.location.fused
+com.android.networkstack*
+com.google.android.networkstack*
+com.android.bluetooth
+com.android.nfc
+com.android.se
+com.android.wifi*
+com.google.android.wifi*
+com.android.externalstorage
+com.android.documentsui
+com.android.ext.services
+com.android.intentresolver
+com.android.photopicker
+com.android.storagemanager
+com.android.credentialmanager
+com.android.webview
+com.google.android.webview
+com.android.internal.*
+android.*
+
+# ---- Telephony, modem, IMS and emergency ----
+com.android.ons
+com.android.mms.service
+com.android.carrierconfig
+com.android.stk
+*cellbroadcast*
+com.android.emergency
+com.android.localtransport
+com.google.android.ims
+vendor.qti.*
+com.qualcomm.*
+com.qti.*
+org.codeaurora.*
+*overlay*
+*_rro
+
+# ---- Google core ----
+com.google.android.gms
+com.google.android.gsf
+com.android.vending
+
+# ---- ColorOS core services ----
+com.oplus.athena
+com.coloros.athena
+com.oplus.battery
+com.oplus.exsystemservice
+com.oplus.deepthinker
+com.oplus.atlas
+com.oplus.pantanal.ums
+com.oplus.securitypermission
+com.coloros.securitypermission
+com.coloros.safecenter
+com.oplus.safecenter
+com.oplus.appplatform
+com.oplus.wirelesssettings
+com.oplus.persist.system
+com.oplus.cosa
+com.oplus.uiengine
+com.oplus.framework*
+com.oplus.trafficmonitor
+com.oplus.sos
+com.oplus.encryption
+com.heytap.htms
+com.heytap.mcs
+com.heytap.usercenter
+com.oplus.account
+com.oplus.customize.coreapp
+com.oplus.aod
+com.oplus.acc.gac
+
+# ---- Updates: keep the phone able to receive OTA ----
+com.oplus.ota
+com.oplus.sau
+com.coloros.sau
+com.oplus.sauhelper
+com.oplus.romupdate
+com.oplus.cota
+com.oplus.apprecover
+
+# ---- Shell tooling and package managers ----
+com.termux
+me.weishu.kernelsu
+com.rifsxd.ksunext
+com.sukisu.ultra
+me.bmax.apatch
+com.topjohnwu.magisk
+moe.shizuku.privileged.api

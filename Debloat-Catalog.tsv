@@ -1,0 +1,59 @@
+# GT7 Debloat Catalog - realme GT7 (RMX6688) / ColorOS 17 CN
+#
+# Format: package|risk|profile|category|name|note
+#   risk    : safe | caution   (expert packages are intentionally not listed here)
+#   profile : safe | optional  (safe = no known feature loss, optional = feature entry disappears)
+#
+# Packages are matched against the device before anything happens; missing packages are skipped.
+# Anything matching Debloat-Protected.txt is refused even if it appears below.
+# Entries are reviewed for ColorOS 17 only; re-check after a major ColorOS upgrade.
+
+# ---------------- safe: telemetry, diagnostics, promotions ----------------
+com.oplus.statistics.rom|safe|safe|Telemetry|ROM 统计|上传使用统计
+com.oplus.logtrial|safe|safe|Telemetry|日志试验|诊断日志上传
+com.oplus.onetrace|safe|safe|Telemetry|OneTrace|性能追踪采集
+com.oplus.olc|safe|safe|Telemetry|日志采集|后台日志与崩溃采集
+com.oplus.crashbox|safe|safe|Telemetry|崩溃上报|崩溃报告上传
+com.debug.loggerui|safe|safe|Telemetry|日志界面|调试日志工具
+com.opos.ads|safe|safe|Ads|广告服务|系统广告 SDK
+com.oplus.upgradeguide|safe|safe|Guide|升级引导|升级后的引导页
+com.coloros.operationManual|safe|safe|Guide|使用说明|内置说明书
+com.heytap.pictorial|safe|safe|LockScreen|锁屏杂志|轮播锁屏壁纸
+com.nearme.instant.platform|safe|safe|QuickApps|快应用平台|快应用与推广入口
+com.nearme.instant.card|safe|safe|QuickApps|快应用卡片|快应用推广卡片
+com.oppo.instant.local.service|safe|safe|QuickApps|快应用服务|快应用本地服务
+com.android.egg|safe|safe|System|系统彩蛋|版本彩蛋页面
+com.android.bookmarkprovider|safe|safe|System|书签提供者|未使用的书签接口
+com.android.dreams.basic|safe|safe|System|基础屏保|系统屏保
+com.android.dreams.phototable|safe|safe|System|照片屏保|照片屏保
+com.android.bips|safe|safe|System|打印服务|内置打印服务
+
+# ---------------- optional: feature entries you may not use ----------------
+com.coloros.assistantscreen|caution|optional|Tools|负一屏|智能助手聚合页
+com.heytap.quicksearchbox|caution|optional|Tools|全局搜索|下拉搜索；停用后桌面搜索退化
+com.heytap.music|safe|optional|Media|音乐|欢太音乐
+com.heytap.reader|safe|optional|Media|阅读|电子书城
+com.heytap.yoli|safe|optional|Media|视频|短视频信息流
+com.coloros.video|safe|optional|Media|视频播放器|内置播放器
+com.coloros.karaoke|safe|optional|Media|K 歌|K 歌音效服务
+com.oplus.ocar|safe|optional|Car|车机|车机连接服务
+com.heytap.opluscarlink|safe|optional|Car|CarLink|车机互联
+com.oplus.cardigitalkey|safe|optional|Car|数字车钥匙|手机当车钥匙
+com.coloros.compass2|safe|optional|Tools|指南针|指南针应用
+com.coloros.translate|safe|optional|Tools|翻译|翻译应用
+com.coloros.ocrscanner|safe|optional|Tools|扫一扫|文档扫描
+com.coloros.familyguard|safe|optional|Tools|家人守护|亲子监控
+com.coloros.childrenspace|safe|optional|Tools|儿童空间|儿童模式
+com.coloros.smartdrive|safe|optional|Tools|驾驶模式|驾驶模式入口
+com.coloros.healthcheck|safe|optional|Tools|手机检测|硬件自检
+com.heytap.datamigration|safe|optional|Tools|手机搬家|仅换机时使用
+com.coloros.systemclone|safe|optional|Tools|系统分身|第二空间
+com.coloros.floatassistant|safe|optional|Tools|悬浮球|辅助悬浮球
+com.coloros.smartsidebar|caution|optional|Tools|智能侧边栏|侧边栏面板
+com.oplus.consumerIRApp|safe|optional|Tools|红外遥控|红外遥控
+com.oplus.riderMode|safe|optional|Tools|骑行模式|骑行模式入口
+com.oplus.travelengine|safe|optional|Smart|行程引擎|行程与航班卡片
+com.oplus.omoji|safe|optional|Customisation|Omoji|虚拟形象贴纸
+com.oplus.postmanservice|caution|optional|Telemetry|诊断上传|诊断与反馈上传通道
+com.oplus.gleanerservice|caution|optional|Telemetry|数据采集|使用数据采集
+com.oplus.qualityprotect|caution|optional|Telemetry|质量监测|稳定性与质量遥测

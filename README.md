@@ -63,6 +63,12 @@
 
 ## 使用方法
 
+### 可选 Root 网络模块
+
+`gt7-network` 目录新增 GT7 专用的 APatch/Magisk 网络模块源码，最新构建产物为 `dist/GT7-Network-v1.1.0.zip`。默认只做带备份的内核 TCP/UDP 调优，可选 Android 私人 DNS（DoT）、保留其他 RAT 位的 `auto5g`/`lte_auto`，以及事件驱动 qdisc。v1.1.0 增加需要显式确认的 MTK LTE/NR 锁频段和原值恢复，不随开机自动执行；不包含高通锁频程序、固定网络掩码、私有 smart5g 参数或 GT7 Pro 功能包。
+
+安装、配置和恢复方法见 [GT7 Network 文档](gt7-network/README.md)。临时 Root 若在重启后失效，模块开机服务同样不会执行，因此不能保证 BBR、缓冲和 qdisc 重启后继续生效；只有 Root 管理环境在重启后仍可用时才会自动重新应用。当前模块已完成本地构建和包结构静态检查；由于本机没有可用 POSIX shell，模拟测试脚本尚未执行，也未进行真机 Root 刷入测试。
+
 在本目录打开 PowerShell，并安装 [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)。如果 `adb.exe` 已加入 PATH，可以直接运行脚本。否则可通过 `-AdbPath` 指定：
 
 ```powershell
@@ -73,9 +79,15 @@
 
 ### 双击快捷启动
 
-Windows 用户也可以直接双击 `GT7-Turbo.bat`，在菜单中输入编号选择功能，无需手动输入 PowerShell 命令。恢复模式支持把备份 JSON 文件拖入窗口，避免手动输入路径。完整优化和全应用编译会要求再次确认，所有运行结果及错误信息都会保留在窗口中。
+Windows 用户可以直接双击 `GT7-Turbo.bat`，无需手动输入 PowerShell 命令。
 
-启动器使用 `powershell.exe -ExecutionPolicy Bypass` 调用同目录的 PS1 文件，只对这次启动的进程生效，不修改永久执行策略。请保持 BAT、PS1 和本地 ADB 配置文件在同一目录。
+菜单由 `GT7-Turbo.ps1` 自己绘制，因此中文提示不依赖 CMD 代码页：`chcp` 设置、BAT 文件编码、`echo` 特殊字符都不会影响显示。BAT 只负责确认同目录存在 PS1，然后用 `powershell.exe -ExecutionPolicy Bypass -File ... -Mode Menu` 启动；该参数只对本次进程生效，不修改永久执行策略。
+
+菜单提供 11 个功能入口。比较和恢复模式支持把 JSON 文件直接拖入窗口，不必手动输入路径；完整优化、全应用编译、批量停用等操作会要求再次输入 `Y` 确认；执行结果和错误信息都保留在窗口内，按回车返回菜单。
+
+应用精简与冻结使用另一个启动器 `GT7-Debloat.bat`，菜单同样由 `GT7-Debloat.ps1` 绘制，功能说明见下文「应用精简、冻结与后台限制」。
+
+> 维护提示：两个 PS1 必须保持 **UTF-8 with BOM** 保存。PowerShell 5.1 对无 BOM 的文件按系统 ANSI 解析，会把中文字面量读成乱码。用编辑器另存时请确认编码是「UTF-8 with BOM」。
 
 ### 命令行模式
 
@@ -92,6 +104,16 @@ Windows 用户也可以直接双击 `GT7-Turbo.bat`，在菜单中输入编号�
 ```
 
 报告保存在 `reports\power-audit-日期时间.json`。控制台会显示电量、温度、供电状态、Doze 和亮屏/熄屏统计；完整的设置快照、耗电构成、UID 应用映射和测量限制请查看 JSON。该模式不需要先运行 `FullOptimize`，也不依赖 Root。
+
+比较两份功耗报告：
+
+```powershell
+.\GT7-Turbo.ps1 -Mode Compare -BeforePath '.\reports\power-audit-开始.json' -AfterPath '.\reports\power-audit-结束.json'
+```
+
+`Compare` 只读本地 JSON，不连接手机，也不会修改任何状态。它会先校验型号与统计起点，起点不一致时明确标为不可相减；随后输出电量与温度、亮屏/熄屏/深休眠时长、各类放电量、组件估算和 Top UID 的前后差值，并把结果写入 `reports\power-compare-日期时间.json`。
+
+需要注意两点：无线 ADB 的序列号是 `IP:端口`，两次会话端口不同时会被识别为「同一型号的不同无线端点」而不是不同设备；每份报告只保存前 10 个 UID，因此只在一侧出现的 UID 显示为 `n/a`，不能当作 0。
 
 创建刷新率备份：
 
@@ -145,6 +167,8 @@ Windows 用户也可以直接双击 `GT7-Turbo.bat`，在菜单中输入编号�
 
 `FullRestore` 恢复设置、AppOps、组件启用/挂起状态和电池白名单。TRIM 与 AOT 编译属于系统维护操作，不能也不需要通过恢复备份撤销。
 
+`FullRestore` **不覆盖** `GT7-Debloat` 停用的应用。如果本机存在 `debloat-state.json` 且已记录批次，脚本会在恢复结束时提示还需要运行 `GT7-Debloat.ps1 -Mode Restore`，避免误以为已经全部还原。
+
 恢复指定备份：
 
 ```powershell
@@ -159,9 +183,60 @@ Windows 用户也可以直接双击 `GT7-Turbo.bat`，在菜单中输入编号�
 
 `Restore` 只恢复本脚本管理的三个显示设置，不是整机出厂恢复，也不会回退 Android 的 AOT 编译产物。备份文件包含设备序列号，只应保存在本机，不要公开分享。
 
+## 应用精简、冻结与后台限制（GT7-Debloat）
+
+在原有优化脚本之外，新增一套独立的非 Root 应用管理层，用于按清单停用内置应用、冻结单个应用、限制后台执行，以及查看某个应用的系统事件记录：
+
+| 文件 | 作用 |
+| --- | --- |
+| `GT7-Debloat.ps1` | 主脚本，10 个模式 |
+| `GT7-Debloat.bat` | 双击菜单启动器，无需命令行 |
+| `Debloat-Catalog.tsv` | 精简目录，`包名\|风险\|档位\|分类\|名称\|说明` |
+| `Debloat-Protected.txt` | 永不触碰的保护清单，支持精确、前缀和包含匹配 |
+| `debloat-state.json` | 记录每一批改动的原始状态，已被 Git 忽略 |
+
+目录分成两档：`safe` 档只包含统计、诊断、日志、推广和快应用类组件；`optional` 档包含负一屏、媒体应用、车机互联、工具和智能卡片等会消失的功能入口。当前共 46 项，`safe` 18 项、`optional` 28 项。
+
+双击 `GT7-Debloat.bat` 后的菜单对应关系：
+
+| 编号 | 模式 | 说明 |
+| --- | --- | --- |
+| 1 | `Status` | 只读，列出目录中已安装组件的当前启用/停用状态 |
+| 2 | `Health` | 检查改动是否被系统还原、试用是否到期 |
+| 3 | `AppLog` | 只读，按包名筛选系统事件与崩溃缓冲区 |
+| 4 / 5 | `Apply` | 应用 `Safe` 或 `Optional` 档，先写快照再改动 |
+| 6 / 7 | `Undo` / `Restore` | 撤销上一批，或恢复全部已记录改动 |
+| 8 / 9 | `Freeze` / `Unfreeze` | 挂起或解除挂起单个应用 |
+| 10 / 11 | `BgRestrict` / `BgRelease` | 限制或恢复单个应用的后台执行 |
+| 12 | `Validate` | 不需要手机，只校验目录与保护清单 |
+
+命令行等价写法：
+
+```powershell
+.\GT7-Debloat.ps1 -Mode Status
+.\GT7-Debloat.ps1 -Mode Apply -Profile Safe
+.\GT7-Debloat.ps1 -Mode Apply -Profile Optional -TrialDays 3
+.\GT7-Debloat.ps1 -Mode Undo
+.\GT7-Debloat.ps1 -Mode Freeze -Package com.heytap.music
+.\GT7-Debloat.ps1 -Mode BgRestrict -Package com.heytap.yoli
+.\GT7-Debloat.ps1 -Mode AppLog -Package com.aiunit.aon
+```
+
+设计约束：
+
+- **只停用，不卸载。** 默认执行 `pm disable-user --user 0`，被拒时回退到 `pm suspend`，仍失败则记录为失败，不删除安装包，也不清数据。
+- **两层防护。** 目录中的包先对照 `Debloat-Protected.txt`，再把当前桌面、当前输入法和默认拨号动态加入保护；命中即拒绝，不提供强制跳过参数。
+- **改动前有快照。** 每批改动先写入 `backups\debloat-<序列号>-<时间>.json`，再记录到 `debloat-state.json`，因此即使状态文件丢失也能据快照恢复。
+- **不做自动卸载的试用。** `-TrialDays` 只记录到期时间，由 `Health` 提醒复核；本工具不会在试用结束时自动卸载应用。
+- **后台限制会延迟通知。** `BgRestrict` 写入 `RUN_ANY_IN_BACKGROUND ignore`，只应对不需要及时通知的应用使用，微信、QQ 等不应设置。
+
+这部分能力来自对两个开源项目的思路借鉴，**未复制任何代码**：[op-debloat](https://github.com/ox1d3x3/op-debloat) 采用 GPL-3.0，其目录分级与保护清单结构被参考；[NaryoStudio/Debloater](https://github.com/NaryoStudio/Debloater) 没有许可证，仅参考了冻结、后台限制和按包名查日志的产品形态。两者的 Root/Shizuku 实现均未引入。
+
+需要明确：`Apply` 的收益是减少后台任务、日志写入和功能入口，**不能解决亮屏耗电或弱 5G 覆盖**。实测夜间待机约 0.35%/小时、深休眠约 98.5%，已无可通过精简组件明显改善的项目。
+
 ## 公开仓库与隐私
 
-`backups`、`full-backups`、`reports`、本地 ADB 配置和脚本目录下的 Platform Tools 均已加入 `.gitignore`。功耗报告可能包含设备序列号、应用包名和使用统计，不应手动添加到公开提交。发布前可使用 `git status --ignored` 检查这些文件是否被正确排除。
+`backups`、`full-backups`、`reports`、`debloat-state.json`、本地 ADB 配置和脚本目录下的 Platform Tools 均已加入 `.gitignore`。功耗报告可能包含设备序列号、应用包名和使用统计，不应手动添加到公开提交。发布前可使用 `git status --ignored` 检查这些文件是否被正确排除。
 
 ## 适用范围
 

@@ -2,6 +2,7 @@
 backups/
 full-backups/
 reports/
+debloat-state.json
 
 # Per-machine ADB configuration.
 GT7-Turbo.local.json
@@ -11,3 +12,7 @@ platform-tools/
 *.log
 Thumbs.db
 .DS_Store
+
+# GT7 Network local test/build tools; dist ZIPs remain reviewable artifacts.
+gt7-network/tests/.mock/
+gt7-network/tools/

@@ -1,13 +1,17 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('Audit', 'PowerAudit', 'Backup', 'Optimize', 'CompileAll', 'StopCompile', 'TestRefresh', 'LockRefresh', 'Restore', 'FullOptimize', 'FullRestore')]
+    [ValidateSet('Menu', 'Audit', 'PowerAudit', 'Compare', 'Backup', 'Optimize', 'CompileAll', 'StopCompile', 'TestRefresh', 'LockRefresh', 'Restore', 'FullOptimize', 'FullRestore')]
     [string]$Mode,
 
     [ValidateSet(120, 144)]
     [int]$RefreshRate = 144,
 
     [string]$BackupPath,
+
+    [string]$BeforePath,
+
+    [string]$AfterPath,
 
     [string]$AdbPath,
 
@@ -83,8 +87,14 @@ function Invoke-AdbCapture {
     param([string[]]$AdbArguments)
 
     $adb = Resolve-AdbExecutable
-    $output = @(& $adb @AdbArguments 2>&1 | ForEach-Object { $_.ToString() })
-    $exitCode = $LASTEXITCODE
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = @(& $adb @AdbArguments 2>&1 | ForEach-Object { $_.ToString() })
+        $exitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
     return [PSCustomObject]@{
         ExitCode = $exitCode
         Output   = $output
@@ -110,6 +120,15 @@ function Get-Setting {
         [string]$Key
     )
     return Get-AdbText -AdbArguments @('shell', 'settings', 'get', $Namespace, $Key)
+}
+
+function ConvertTo-FileNameToken {
+    param([string]$Value)
+
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        return 'unknown-device'
+    }
+    return ($Value -replace '[^A-Za-z0-9._-]', '_')
 }
 
 function Get-StandbyBucketDescription {
@@ -239,7 +258,7 @@ function New-GT7Backup {
     $deviceInfo = Assert-TargetDevice
     if ([string]::IsNullOrWhiteSpace($RequestedPath)) {
         $backupDirectory = Join-Path $PSScriptRoot 'backups'
-        $fileName = '{0}-{1}.json' -f $deviceInfo.Serial, (Get-Date -Format 'yyyyMMdd-HHmmss')
+        $fileName = '{0}-{1}.json' -f (ConvertTo-FileNameToken -Value $deviceInfo.Serial), (Get-Date -Format 'yyyyMMdd-HHmmss')
         $path = Join-Path $backupDirectory $fileName
     } else {
         $path = $RequestedPath
@@ -851,7 +870,7 @@ function New-FullBackup {
     $deviceInfo = Assert-TargetDevice
     if ([string]::IsNullOrWhiteSpace($RequestedPath)) {
         $directory = Join-Path $PSScriptRoot 'full-backups'
-        $fileName = '{0}-full-{1}.json' -f $deviceInfo.Serial, (Get-Date -Format 'yyyyMMdd-HHmmss')
+        $fileName = '{0}-full-{1}.json' -f (ConvertTo-FileNameToken -Value $deviceInfo.Serial), (Get-Date -Format 'yyyyMMdd-HHmmss')
         $path = Join-Path $directory $fileName
     } else {
         $path = $RequestedPath
@@ -1491,11 +1510,413 @@ function Run-FullRestoration {
     Restore-FullBackupData -Backup $backup
     Write-Host "Full reversible state restored and verified from: $backupFile"
     Write-Host 'Storage TRIM and AOT compilation artifacts are maintenance operations and are not undone.'
+    Write-DebloatStateNotice
+}
+
+function Write-DebloatStateNotice {
+    $statePath = Join-Path $PSScriptRoot 'debloat-state.json'
+    if (-not (Test-Path -LiteralPath $statePath -PathType Leaf)) {
+        return
+    }
+
+    $batchCount = 0
+    try {
+        $debloatState = Get-Content -Raw -LiteralPath $statePath | ConvertFrom-Json
+        $batchCount = @($debloatState.Batches).Count
+    } catch {
+        Write-Host ''
+        Write-Host 'Note: debloat-state.json exists but could not be read.'
+        Write-Host 'Run GT7-Debloat.ps1 -Mode Health to verify the recorded package state.'
+        return
+    }
+
+    if ($batchCount -lt 1) {
+        return
+    }
+
+    Write-Host ''
+    Write-Host "Note: $batchCount debloat batch(es) are recorded separately in debloat-state.json."
+    Write-Host 'FullRestore does not re-enable packages disabled by GT7-Debloat.'
+    Write-Host 'Run GT7-Debloat.ps1 -Mode Restore to bring those packages back.'
+}
+
+function Resolve-PowerAuditReportPath {
+    param(
+        [string]$RequestedPath,
+        [string]$ParameterName
+    )
+
+    if ([string]::IsNullOrWhiteSpace($RequestedPath)) {
+        throw "$ParameterName is required for Compare. Pass two JSON files written by -Mode PowerAudit."
+    }
+    if (-not (Test-Path -LiteralPath $RequestedPath -PathType Leaf)) {
+        throw "$ParameterName file not found: $RequestedPath"
+    }
+    return (Resolve-Path -LiteralPath $RequestedPath).Path
+}
+
+function Format-CompareNumber {
+    param($Value)
+
+    if ($null -eq $Value) { return 'n/a' }
+    return ([double]$Value).ToString('0.###', [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+function New-CompareRow {
+    param(
+        [string]$Metric,
+        $BeforeValue,
+        $AfterValue,
+        [string]$BeforeText,
+        [string]$AfterText
+    )
+
+    $deltaText = 'n/a'
+    $deltaValue = $null
+    if ($null -ne $BeforeValue -and $null -ne $AfterValue) {
+        $deltaValue = [double]$AfterValue - [double]$BeforeValue
+        $deltaText = $deltaValue.ToString('+0.###;-0.###;0', [System.Globalization.CultureInfo]::InvariantCulture)
+    }
+    if ([string]::IsNullOrWhiteSpace($BeforeText)) { $BeforeText = Format-CompareNumber -Value $BeforeValue }
+    if ([string]::IsNullOrWhiteSpace($AfterText)) { $AfterText = Format-CompareNumber -Value $AfterValue }
+
+    return [PSCustomObject]@{
+        Metric     = $Metric
+        Before     = $BeforeText
+        After      = $AfterText
+        Delta      = $deltaText
+        DeltaValue = $deltaValue
+    }
+}
+
+function Get-MeasurementSeconds {
+    param([object]$Measurement)
+
+    if ($null -eq $Measurement) { return $null }
+    return $Measurement.Seconds
+}
+
+function Get-MeasurementText {
+    param([object]$Measurement)
+
+    if ($null -eq $Measurement) { return 'n/a' }
+    return [string]$Measurement.Raw
+}
+
+function Get-SortedCompareRows {
+    param([object[]]$Rows)
+
+    return @($Rows | Sort-Object -Property @{ Expression = { if ($null -ne $_.DeltaValue) { [math]::Abs([double]$_.DeltaValue) } else { 0.0 } }; Descending = $true })
+}
+
+function Run-Compare {
+    $beforeFile = Resolve-PowerAuditReportPath -RequestedPath $BeforePath -ParameterName '-BeforePath'
+    $afterFile = Resolve-PowerAuditReportPath -RequestedPath $AfterPath -ParameterName '-AfterPath'
+
+    try {
+        $before = Get-Content -Raw -LiteralPath $beforeFile | ConvertFrom-Json
+        $after = Get-Content -Raw -LiteralPath $afterFile | ConvertFrom-Json
+    } catch {
+        throw "Both files must be valid JSON reports written by -Mode PowerAudit. $($_.Exception.Message)"
+    }
+
+    foreach ($report in @($before, $after)) {
+        $names = @($report.PSObject.Properties.Name)
+        if ($names -notcontains 'SinceLastCharge' -or $names -notcontains 'Battery') {
+            throw 'Both files must be reports written by -Mode PowerAudit.'
+        }
+    }
+
+    if ($before.Device.Model -ne $after.Device.Model) {
+        throw "The two reports come from different models ('$($before.Device.Model)' and '$($after.Device.Model)')."
+    }
+
+    $observations = @()
+    $comparable = $true
+
+    $beforeSerial = [string]$before.Device.Serial
+    $afterSerial = [string]$after.Device.Serial
+    if ($beforeSerial -ne $afterSerial) {
+        if ($beforeSerial -match ':\d+$' -or $afterSerial -match ':\d+$') {
+            $observations += "Captured over different wireless ADB endpoints ('$beforeSerial' vs '$afterSerial'). The model matches, so both reports are treated as the same phone."
+        } else {
+            throw "The two reports come from different devices ('$beforeSerial' and '$afterSerial')."
+        }
+    }
+
+    if ($before.SinceLastCharge.StatsStartClockTime -ne $after.SinceLastCharge.StatsStartClockTime) {
+        $comparable = $false
+        $observations += 'The reports do not share the same battery statistics start time, so cumulative totals must not be subtracted.'
+    }
+    if ($before.Battery.IsPowered -or $after.Battery.IsPowered) {
+        $observations += 'At least one snapshot was taken while charging. Elapsed time and discharge deltas are not a controlled unplugged measurement.'
+    }
+    if ($before.BatteryStatsReset -or $after.BatteryStatsReset) {
+        $observations += 'At least one report was produced after a battery statistics reset.'
+    }
+
+    $batteryRows = @(
+        (New-CompareRow -Metric 'Battery level (%)' -BeforeValue $before.Battery.LevelPercent -AfterValue $after.Battery.LevelPercent),
+        (New-CompareRow -Metric 'Temperature (degC)' -BeforeValue $before.Battery.TemperatureC -AfterValue $after.Battery.TemperatureC)
+    )
+
+    $durationSpecs = @(
+        @{ Metric = 'On battery'; Field = 'TimeOnBatteryRealtime' },
+        @{ Metric = 'Screen on'; Field = 'ScreenOn' },
+        @{ Metric = 'Screen off'; Field = 'ScreenOffRealtime' },
+        @{ Metric = 'Screen doze'; Field = 'ScreenDoze' },
+        @{ Metric = 'Light idling'; Field = 'DeviceLightIdling' },
+        @{ Metric = 'Deep idling'; Field = 'DeviceDeepIdling' },
+        @{ Metric = 'Partial wakelock'; Field = 'PartialWakelock' }
+    )
+    $sessionRows = @()
+    foreach ($spec in $durationSpecs) {
+        $beforeMeasurement = $before.SinceLastCharge.($spec.Field)
+        $afterMeasurement = $after.SinceLastCharge.($spec.Field)
+        $sessionRows += New-CompareRow `
+            -Metric $spec.Metric `
+            -BeforeValue (Get-MeasurementSeconds -Measurement $beforeMeasurement) `
+            -AfterValue (Get-MeasurementSeconds -Measurement $afterMeasurement) `
+            -BeforeText (Get-MeasurementText -Measurement $beforeMeasurement) `
+            -AfterText (Get-MeasurementText -Measurement $afterMeasurement)
+    }
+
+    $dischargeSpecs = @(
+        @{ Metric = 'Discharge'; Field = 'DischargeMah' },
+        @{ Metric = 'Screen on discharge'; Field = 'ScreenOnDischargeMah' },
+        @{ Metric = 'Screen off discharge'; Field = 'ScreenOffDischargeMah' },
+        @{ Metric = 'Screen doze discharge'; Field = 'ScreenDozeDischargeMah' },
+        @{ Metric = 'Light doze discharge'; Field = 'LightDozeDischargeMah' },
+        @{ Metric = 'Deep doze discharge'; Field = 'DeepDozeDischargeMah' }
+    )
+    $dischargeRows = @()
+    foreach ($spec in $dischargeSpecs) {
+        $dischargeRows += New-CompareRow `
+            -Metric $spec.Metric `
+            -BeforeValue $before.SinceLastCharge.($spec.Field) `
+            -AfterValue $after.SinceLastCharge.($spec.Field)
+    }
+
+    $beforeComponents = @{}
+    foreach ($component in @($before.SinceLastCharge.EstimatedPowerUse.GlobalComponents)) {
+        if ($null -eq $component) { continue }
+        $beforeComponents[[string]$component.Component] = [double]$component.EstimatedMah
+    }
+    $afterComponents = @{}
+    foreach ($component in @($after.SinceLastCharge.EstimatedPowerUse.GlobalComponents)) {
+        if ($null -eq $component) { continue }
+        $afterComponents[[string]$component.Component] = [double]$component.EstimatedMah
+    }
+
+    $componentRows = @()
+    $componentNames = @(@($beforeComponents.Keys) + @($afterComponents.Keys) | Sort-Object -Unique)
+    foreach ($name in $componentNames) {
+        $beforeValue = $null
+        $afterValue = $null
+        if ($beforeComponents.ContainsKey($name)) { $beforeValue = $beforeComponents[$name] }
+        if ($afterComponents.ContainsKey($name)) { $afterValue = $afterComponents[$name] }
+        $componentRows += New-CompareRow -Metric $name -BeforeValue $beforeValue -AfterValue $afterValue
+    }
+    $componentRows = Get-SortedCompareRows -Rows $componentRows
+
+    $beforeUids = @{}
+    $afterUids = @{}
+    $uidLabels = @{}
+    foreach ($consumer in @($before.SinceLastCharge.EstimatedPowerUse.TopUidConsumers)) {
+        if ($null -eq $consumer) { continue }
+        $key = [string]$consumer.Uid
+        $beforeUids[$key] = [double]$consumer.EstimatedMah
+        $packages = (@($consumer.Packages) | Where-Object { $_ }) -join ', '
+        if ($packages) { $uidLabels[$key] = $packages }
+    }
+    foreach ($consumer in @($after.SinceLastCharge.EstimatedPowerUse.TopUidConsumers)) {
+        if ($null -eq $consumer) { continue }
+        $key = [string]$consumer.Uid
+        $afterUids[$key] = [double]$consumer.EstimatedMah
+        if (-not $uidLabels.ContainsKey($key)) {
+            $packages = (@($consumer.Packages) | Where-Object { $_ }) -join ', '
+            if ($packages) { $uidLabels[$key] = $packages }
+        }
+    }
+
+    $uidRows = @()
+    $uidKeys = @(@($beforeUids.Keys) + @($afterUids.Keys) | Sort-Object -Unique)
+    foreach ($key in $uidKeys) {
+        $label = $key
+        if ($uidLabels.ContainsKey($key)) { $label = "$key ($($uidLabels[$key]))" }
+        $beforeValue = $null
+        $afterValue = $null
+        if ($beforeUids.ContainsKey($key)) { $beforeValue = $beforeUids[$key] }
+        if ($afterUids.ContainsKey($key)) { $afterValue = $afterUids[$key] }
+        $uidRows += New-CompareRow -Metric $label -BeforeValue $beforeValue -AfterValue $afterValue
+    }
+    $uidRows = Get-SortedCompareRows -Rows $uidRows
+    if ($uidRows.Count -gt 0) {
+        $observations += 'Each report stores only the top 10 UIDs, so a UID present in one report and absent in the other is shown as n/a rather than 0.'
+    }
+
+    Write-Host 'GT7 PowerAudit comparison'
+    Write-Host ''
+    Write-Host "Before: $beforeFile"
+    Write-Host "After:  $afterFile"
+    Write-Host "Device: $($before.Device.Model) / $($before.Device.Serial)"
+    Write-Host "Statistics start: $($before.SinceLastCharge.StatsStartClockTime)"
+    Write-Host "Cumulative totals comparable: $comparable"
+    Write-Host ''
+    Write-Host 'Battery'
+    $batteryRows | Select-Object Metric, Before, After, Delta | Format-Table -AutoSize | Out-String -Width 160 | Write-Host
+    Write-Host 'Session (Before/After show the raw Android duration, Delta is in seconds)'
+    $sessionRows | Select-Object Metric, Before, After, Delta | Format-Table -AutoSize | Out-String -Width 160 | Write-Host
+    Write-Host 'Discharge (mAh)'
+    $dischargeRows | Select-Object Metric, Before, After, Delta | Format-Table -AutoSize | Out-String -Width 160 | Write-Host
+    Write-Host 'Estimated power components (mAh, Android model estimates)'
+    $componentRows | Select-Object Metric, Before, After, Delta | Format-Table -AutoSize | Out-String -Width 180 | Write-Host
+    Write-Host 'Top UIDs (mAh, Android model estimates)'
+    $uidRows | Select-Object Metric, Before, After, Delta | Format-Table -AutoSize | Out-String -Width 180 | Write-Host
+
+    if ($observations.Count -gt 0) {
+        Write-Host 'Notes'
+        foreach ($note in $observations) { Write-Host "  - $note" }
+    }
+
+    $reportDirectory = Join-Path $PSScriptRoot 'reports'
+    New-Item -ItemType Directory -Path $reportDirectory -Force | Out-Null
+    $reportPath = Join-Path $reportDirectory ('power-compare-{0}.json' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    $report = [ordered]@{
+        Format          = 1
+        CreatedAt       = (Get-Date).ToString('o')
+        ReadOnly        = $true
+        ChangesApplied  = $false
+        Device          = $before.Device
+        BeforeFile      = $beforeFile
+        AfterFile       = $afterFile
+        Comparable      = $comparable
+        Battery         = $batteryRows
+        Session         = $sessionRows
+        Discharge       = $dischargeRows
+        Components      = $componentRows
+        TopUidConsumers = $uidRows
+        Observations    = $observations
+        MeasurementLimits = @(
+            'Deltas are the difference between two cumulative since-last-charge snapshots and are only valid when the statistics start time matches.',
+            'Component and UID values are Android model estimates and do not have to add up to the measured discharge.',
+            'A single pair of reports cannot separate a real change from run-to-run noise.'
+        )
+    }
+    Set-Content -LiteralPath $reportPath -Value (ConvertTo-Json -InputObject $report -Depth 8) -Encoding UTF8
+
+    Write-Host ''
+    Write-Host "Comparison report: $reportPath"
+    Write-Host 'Compare only: the device was not contacted and nothing was changed.'
+}
+
+function Read-MenuPath {
+    param([string]$Prompt)
+
+    $value = Read-Host $Prompt
+    if ([string]::IsNullOrWhiteSpace($value)) { return $null }
+    return $value.Trim().Trim('"').Trim("'")
+}
+
+function Confirm-MenuAction {
+    param([string]$Message)
+
+    Write-Host ''
+    Write-Host $Message
+    $answer = Read-Host '输入 Y 回车继续，其他任意内容返回'
+    return ($answer -eq 'Y' -or $answer -eq 'y')
+}
+
+function Invoke-TurboMenu {
+    while ($true) {
+        Clear-Host
+        Write-Host '============================================================'
+        Write-Host '                    GT7-Turbo 主菜单'
+        Write-Host '============================================================'
+        Write-Host ''
+        Write-Host '  只读与备份'
+        Write-Host '    [1]  审计显示状态'
+        Write-Host '    [2]  功耗审计并保存报告'
+        Write-Host '    [3]  比较两份功耗报告'
+        Write-Host '    [4]  备份刷新率设置'
+        Write-Host ''
+        Write-Host '  优化与维护'
+        Write-Host '    [5]  优化相机与相册'
+        Write-Host '    [6]  编译全部应用'
+        Write-Host '    [7]  完整安全优化'
+        Write-Host '    [8]  安全中止正在进行的编译'
+        Write-Host '    [9]  测试 144Hz 并自动恢复'
+        Write-Host ''
+        Write-Host '  恢复'
+        Write-Host '    [10] 从 JSON 完整恢复'
+        Write-Host '    [11] 从 JSON 恢复刷新率设置'
+        Write-Host ''
+        Write-Host '    [0]  退出'
+        Write-Host ''
+
+        $choice = Read-Host '请输入编号后回车'
+        if ([string]::IsNullOrWhiteSpace($choice)) { continue }
+
+        $trimmed = $choice.Trim()
+        if ($trimmed -eq '0') { return }
+
+        try {
+            switch ($trimmed) {
+                '1' { Run-Audit }
+                '2' { Run-PowerAudit }
+                '3' {
+                    $before = Read-MenuPath '把较早的 PowerAudit JSON 拖入窗口或输入路径：'
+                    if (-not $before) { Write-Host '已取消。'; break }
+                    $after = Read-MenuPath '把较晚的 PowerAudit JSON 拖入窗口或输入路径：'
+                    if (-not $after) { Write-Host '已取消。'; break }
+                    $script:BeforePath = $before
+                    $script:AfterPath = $after
+                    Run-Compare
+                }
+                '4' {
+                    $path = New-GT7Backup -RequestedPath $BackupPath
+                    Write-Host "备份已保存：$path"
+                }
+                '5' { Run-Optimize }
+                '6' {
+                    if (-not (Confirm-MenuAction '编译全部应用需要数分钟，期间会启用温度保护。')) { Write-Host '已取消。'; break }
+                    Run-CompileAll
+                }
+                '7' {
+                    if (-not (Confirm-MenuAction '完整优化会在修改前创建备份，请先确认机型为 RMX6688 且系统为 Android/ColorOS 17。')) { Write-Host '已取消。'; break }
+                    Run-FullOptimization
+                }
+                '8' { Request-CompileStop }
+                '9' { Run-RefreshTest }
+                '10' {
+                    $path = Read-MenuPath '把完整备份 JSON 拖入窗口或输入路径：'
+                    if (-not $path) { Write-Host '已取消。'; break }
+                    $script:BackupPath = $path
+                    Run-FullRestoration
+                }
+                '11' {
+                    $path = Read-MenuPath '把刷新率备份 JSON 拖入窗口或输入路径：'
+                    if (-not $path) { Write-Host '已取消。'; break }
+                    $script:BackupPath = $path
+                    Run-Restore
+                }
+                default { Write-Host '无效编号，请重新输入。' }
+            }
+        } catch {
+            Write-Host ''
+            Write-Host "执行失败：$($_.Exception.Message)"
+        }
+
+        Write-Host ''
+        Read-Host '按回车返回菜单' | Out-Null
+    }
 }
 
 switch ($Mode) {
+    'Menu'        { Invoke-TurboMenu }
     'Audit'       { Run-Audit }
     'PowerAudit'  { Run-PowerAudit }
+    'Compare'     { Run-Compare }
     'Backup'      { $path = New-GT7Backup -RequestedPath $BackupPath; Write-Host "Backup saved to: $path" }
     'Optimize'    { Run-Optimize }
     'CompileAll'  { Run-CompileAll }
