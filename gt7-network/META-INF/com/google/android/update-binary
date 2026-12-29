@@ -1,0 +1,17 @@
+#!/sbin/sh
+
+umask 022
+ui_print() { echo "$1"; }
+
+OUTFD=$2
+ZIPFILE=$3
+mount /data 2>/dev/null
+
+if [ ! -f /data/adb/magisk/util_functions.sh ]; then
+  ui_print "请从 APatch/Magisk 的模块界面安装，不要从 Recovery 刷入。"
+  exit 1
+fi
+
+. /data/adb/magisk/util_functions.sh
+install_module
+exit 0

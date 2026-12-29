@@ -1,0 +1,6 @@
+id=gt7_network
+name=GT7 Network
+version=v1.1.0
+versionCode=10100
+author=GT7-Turbo
+description=真我 GT7 RMX6688 / Android 17 / ColorOS 17 专用网络调优。支持内核调优、可选 DoT、动态网络制式及需确认的 MTK 锁频段与恢复。
