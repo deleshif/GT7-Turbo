@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('Menu', 'Validate', 'Status', 'Apply', 'Undo', 'Restore', 'Freeze', 'Unfreeze', 'BgRestrict', 'BgRelease', 'AppLog', 'Health')]
+    [ValidateSet('Menu', 'Validate', 'Status', 'Apply', 'Pick', 'Undo', 'Restore', 'Freeze', 'Unfreeze', 'BgRestrict', 'BgRelease', 'AppLog', 'Health')]
     [string]$Mode,
 
     [ValidateSet('Safe', 'Optional', 'Blocked', 'All')]
@@ -549,6 +549,22 @@ function Resolve-TargetPackage {
     return $trimmed
 }
 
+function Read-Choice {
+    param([string]$Prompt)
+
+    if ([Console]::IsInputRedirected) {
+        Write-Host $Prompt
+        $line = [Console]::In.ReadLine()
+        if ($null -ne $line) { return ([string]$line).Trim() }
+        return ''
+    }
+    try {
+        return ([string](Read-Host $Prompt)).Trim()
+    } catch {
+        return ''
+    }
+}
+
 function Write-Table {
     param([object[]]$Rows)
 
@@ -656,10 +672,74 @@ function Run-Status {
     Write-Host 'Status is read-only. Nothing was changed.'
 }
 
-function Run-Apply {
+function Run-Pick {
     $device = Assert-TargetDevice
     $catalog = Get-Catalog
-    if (-not [string]::IsNullOrWhiteSpace($Package)) {
+    $installed = Get-InstalledSet
+    $candidates = @($catalog | Where-Object {
+        ($Profile -eq 'All' -or $_.Profile -ieq $Profile) -and $installed.Contains($_.Package)
+    })
+    if ($candidates.Count -eq 0) {
+        throw "No catalog entries available for profile '$Profile'."
+    }
+
+    $states = Get-PackageStates -PackageNames @($candidates | ForEach-Object { $_.Package })
+    $chosen = @()
+    $index = 0
+    $stop = $false
+
+    Write-Host "逐个确认模式：档位 $Profile，共 $($candidates.Count) 个候选"
+    Write-Host 'y=停用   n=跳过   a=停用剩余全部   q=结束并应用'
+    foreach ($entry in $candidates) {
+        if ($stop) { break }
+        $index++
+        $state = $states[$entry.Package]
+        Write-Host ''
+        Write-Host ("[{0}/{1}] {2}" -f $index, $candidates.Count, $entry.Package)
+        Write-Host ("         {0} | 风险={1} | 分类={2}" -f $entry.Name, $entry.Risk, $entry.Category)
+        Write-Host ("         {0}" -f $entry.Note)
+        Write-Host ("         当前状态：{0}" -f (Get-StateDescription -State $state))
+
+        if ($state -and ($state.Suspended -or $state.Enabled -ge 2)) {
+            Write-Host '         已是停用/挂起状态，自动跳过。'
+            continue
+        }
+
+        $answer = (Read-Choice '    是否停用 (y/n/a/q)').ToLowerInvariant()
+        switch ($answer) {
+            'y' { $chosen += $entry }
+            'a' { $chosen += $entry; $stop = $true }
+            'q' { $stop = $true }
+            default { }
+        }
+    }
+
+    if ($chosen.Count -eq 0) {
+        Write-Host ''
+        Write-Host '未选择任何应用，没有做任何修改。'
+        return
+    }
+
+    Write-Host ''
+    Write-Host "已选中 $($chosen.Count) 个应用："
+    Write-Table -Rows ($chosen | ForEach-Object { [PSCustomObject]@{ Package = $_.Package; Name = $_.Name; Risk = $_.Risk } })
+    $confirm = Read-Choice '确认停用以上应用？输入 Y 继续'
+    if ($confirm -notmatch '^(y|Y)') {
+        Write-Host '已取消，没有做任何修改。'
+        return
+    }
+
+    Run-Apply -SelectedEntries $chosen
+}
+
+function Run-Apply {
+    param([object[]]$SelectedEntries)
+
+    $device = Assert-TargetDevice
+    $catalog = Get-Catalog
+    if ($SelectedEntries -and $SelectedEntries.Count -gt 0) {
+        $targets = @($SelectedEntries)
+    } elseif (-not [string]::IsNullOrWhiteSpace($Package)) {
         $wantedPackage = $Package.Trim()
         $targets = @($catalog | Where-Object { $_.Package -ieq $wantedPackage })
         if ($targets.Count -eq 0) {
@@ -1161,17 +1241,18 @@ function Invoke-DebloatMenu {
         Write-Host '  应用与撤销'
         Write-Host '    [4]  应用 SAFE 安全档'
         Write-Host '    [5]  应用 OPTIONAL 可选档'
-        Write-Host '    [6]  撤销上一批'
-        Write-Host '    [7]  恢复全部已记录改动'
+        Write-Host '    [6]  逐个确认是否停用'
+        Write-Host '    [7]  撤销上一批'
+        Write-Host '    [8]  恢复全部已记录改动'
         Write-Host ''
         Write-Host '  单应用工具'
-        Write-Host '    [8]  冻结应用'
-        Write-Host '    [9]  解冻应用'
-        Write-Host '    [10] 限制后台执行'
-        Write-Host '    [11] 恢复后台执行'
+        Write-Host '    [9]  冻结应用'
+        Write-Host '    [10] 解冻应用'
+        Write-Host '    [11] 限制后台执行'
+        Write-Host '    [12] 恢复后台执行'
         Write-Host ''
         Write-Host '  离线'
-        Write-Host '    [12] 校验目录与保护清单（不需要手机）'
+        Write-Host '    [13] 校验目录与保护清单（不需要手机）'
         Write-Host ''
         Write-Host '    [0]  退出'
         Write-Host ''
@@ -1202,36 +1283,40 @@ function Invoke-DebloatMenu {
                     $script:Profile = 'Optional'
                     Run-Apply
                 }
-                '6' { Run-Undo }
-                '7' {
+                '6' {
+                    $script:Profile = 'All'
+                    Run-Pick
+                }
+                '7' { Run-Undo }
+                '8' {
                     if (-not (Confirm-MenuAction '这会恢复 debloat-state.json 中记录的全部改动。')) { Write-Host '已取消。'; break }
                     Run-Restore
                 }
-                '8' {
+                '9' {
                     $packageName = Read-MenuPackage '输入要冻结的包名，例如 com.heytap.music：'
                     if (-not $packageName) { Write-Host '已取消。'; break }
                     $script:Package = $packageName
                     Run-Freeze
                 }
-                '9' {
+                '10' {
                     $packageName = Read-MenuPackage '输入要解冻的包名：'
                     if (-not $packageName) { Write-Host '已取消。'; break }
                     $script:Package = $packageName
                     Run-Unfreeze
                 }
-                '10' {
+                '11' {
                     $packageName = Read-MenuPackage '输入要限制后台的包名（该应用的通知可能延迟）：'
                     if (-not $packageName) { Write-Host '已取消。'; break }
                     $script:Package = $packageName
                     Run-BgRestrict
                 }
-                '11' {
+                '12' {
                     $packageName = Read-MenuPackage '输入要恢复后台的包名：'
                     if (-not $packageName) { Write-Host '已取消。'; break }
                     $script:Package = $packageName
                     Run-BgRelease
                 }
-                '12' { Run-Validate }
+                '13' { Run-Validate }
                 default { Write-Host '无效编号，请重新输入。' }
             }
         } catch {
@@ -1254,6 +1339,7 @@ switch ($Mode) {
     'Freeze'     { Run-Freeze }
     'Unfreeze'   { Run-Unfreeze }
     'BgRestrict' { Run-BgRestrict }
+    'Pick' { Run-Pick }
     'BgRelease'  { Run-BgRelease }
     'AppLog'     { Run-AppLog }
     'Health'     { Run-Health }
